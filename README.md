@@ -1,4 +1,4 @@
-# 🏁 VI Speedometer — v1.0.0
+# 🏁 VI Speedometer — v1.1.1
 
 [![Discord](https://img.shields.io/badge/Discord-Join%20our%20community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/y5n4WAd8M)
 
@@ -31,6 +31,7 @@ Press **End** while playing, pick a theme, choose your colour, and drop the spee
 - KM/H or MPH.
 - Engine RPM with a red zone. It can be hidden, and the gauge then follows your speed.
 - Appears when you enter a vehicle and disappears when you leave it.
+- Hides while the game is paused.
 
 ### 🖱️ Place It Anywhere
 
@@ -43,6 +44,7 @@ Press **End** while playing, pick a theme, choose your colour, and drop the spee
 - Live preview, even on foot.
 - English and French. The first launch follows your Windows language.
 - Settings are saved automatically.
+- Works alone, or from [Atlas Menu](https://github.com/Litchy88/Atlas-Menu), an optional shared menu. When Atlas Menu is installed, **End** opens Atlas Menu instead.
 
 ![The settings menu](images/menu.png)
 
@@ -52,15 +54,16 @@ Press **End** while playing, pick a theme, choose your colour, and drop the spee
 |---|---|
 | Operating system | Windows x64 |
 | GTA VI | build 1.0.2.1 |
-| VODKA | tested in game with 0.9.0 |
-| VISE | 0.8.0 or newer, tested in game with 0.9.1 |
+| VODKA | tested in game with 0.9.2 |
+| VISE | 0.8.0 or newer, tested in game with 0.9.7 |
 
 ### 🔄 Compatibility
 
 | Version | Status |
 |---|---|
-| VISE 0.9.1 | ✅ Tested in game |
-| VISE 0.8.0, 0.9.0, 0.9.5, 0.9.7 | 🟡 The functions used by the mod were checked in the public source code. Not tested in game |
+| VISE 0.9.7 with VODKA 0.9.2 | ✅ Tested in game |
+| VISE 0.9.1 | 🟡 Version 1.0.0 was tested in game. Version 1.1.1 was only loaded outside the game |
+| VISE 0.8.0, 0.9.0, 0.9.5 | 🟡 Not tested in game |
 | Newer VISE versions | 🟡 Should work as long as the plugin interface stays at version 1 |
 | Other VODKA versions | 🟡 Should work: the mod calls no VODKA function directly |
 
@@ -68,7 +71,7 @@ The mod does not hook DirectX. It was tested in game with XeSS frame generation 
 
 ## 📥 Installation
 
-1. Download `VI-Speedometer-1.0.0.zip` from the [Releases](https://github.com/Litchy88/VI-Speedometer/releases) section.
+1. Download `VI-Speedometer-1.1.1.zip` from the [Releases](https://github.com/Litchy88/VI-Speedometer/releases) section.
 2. Close the game and VODKA completely.
 3. Extract the archive and copy the `plugins` folder into your main VODKA directory, next to `vodka.exe`.
 4. Launch the game and press **End**.
@@ -91,7 +94,7 @@ Your file should be at `plugins/VI_Speedometer.asi`.
 2. Move the mouse, or use the arrow keys.
 3. Press **Enter** to confirm, or **Esc** to cancel.
 
-The game's keyboard controls are blocked while the menu is open, so stop your vehicle first. The camera is also asked to stay still while you move the speedometer.
+The game's keyboard controls are blocked while the menu is open, so stop your vehicle first. The camera may still turn while you move the speedometer with the mouse. With Atlas Menu, the game is paused during the placement.
 
 ## 💾 Settings File
 
@@ -99,8 +102,9 @@ Settings are stored in `plugins/VI_Speedometer.ini`. Everything can be changed f
 
 ## 🧪 Testing
 
-Played on the developer's PC with VODKA 0.9.0, VISE 0.9.1 and XeSS ×2 at 2560×1440:
+Played on the developer's PC at 2560×1440. Version 1.0.0 and earlier were played with VODKA 0.9.0, VISE 0.9.1 and XeSS ×2:
 
+- **Version 1.1.1:** a short session with VODKA 0.9.2 and VISE 0.9.7: driving, the pause menu, the map, and one placement from Atlas Menu, with no error in the log.
 - **Version 1.0.0:** a session of about 9 minutes with the Horizon theme and two placements, with no speedometer error in the log. Drawing took 0.79 ms on average over 1,000 draws (20.84 ms at worst), on its own thread.
 - **Version 0.8.0:** themes, menu and mouse placement.
 - **English texts:** checked with automated tests and rendered images only.
@@ -111,7 +115,8 @@ The automated tests run the mod against a simulated game, at resolutions from 72
 
 - Use borderless or windowed mode. The speedometer is a separate transparent window, so it may not appear in exclusive fullscreen.
 - For the same reason, some recording tools may not capture it in "game capture" mode. Try display capture instead.
-- It may stay visible over the pause menu or cutscenes when you are in a vehicle.
+- It may stay visible over cutscenes when you are in a vehicle.
+- Leonida Atlas 1.1.2 and older do not tell the speedometer that the map is open, so it stays visible over the map.
 - The menu needs a keyboard. Controllers are not supported in the menu.
 - With VISE 0.8.0, the game may still react to the keys used in the menu.
 - Engine RPM relies on a game function identified for build 1.0.2.1. A game update may require a new version of the mod.

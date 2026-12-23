@@ -7,8 +7,9 @@
 #include <string.h>
 #include <gdiplus.h>
 #include "vise.h"
+#include "atlas_link.h"
 
-#define VERSION "1.0.0"
+#define VERSION "1.1.1"
 // Fonctions du jeu, relevées dans VISE 0.8.0 à 0.9.7 (jeu 1.0.2.1). Une entité occupe deux cases.
 #define PLAYER_PED_ID 0x6471F11FF69D8A77ULL
 #define VEHICLE_USED  0xE5D157829F6B52FEULL
@@ -16,13 +17,14 @@
 #define ENTITY_SPEED  0x5ACC207E04945AEFULL // m/s
 #define ENGINE_RPM    0xC69FD0AC27EBDCDCULL // nommée GET_VEHICLE_ENVEFF_SCALE, rend le régime en 1.0.2.1
 #define DISABLE_CONTROL 0xF863094301664992ULL // groupe, nom de la commande, oui ; vaut pour un tick
+#define PAUSE_STATE   0x720E1FEEB8C2F549ULL // _GET_PAUSE_STATE_FLAGS : oui ou non, dans l'octet bas
 #define RPM_MAX 9000
 
 static const vise_host_api_v1 *host;
-static vise_handle_t ticking;
+static vise_handle_t ticking, listening;
 static HANDLE worker, stopping;
 // Écrits par le fil de script, lus par le fil d'affichage.
-static volatile LONG driving, pace, rpm = -1, ticked; // pace en mm/s
+static volatile LONG driving, pace, rpm = -1, ticked, paused, mapped; // pace en mm/s ; paused : menu pause ; mapped : dernier signe de la carte ouverte
 // Message du fil d'affichage, écrit dans vise.log par le fil de script.
 static char note[160]; static volatile LONG noted;
 static double slowest, total; static unsigned frames, lost; // lost : ticks de suite sans réponse du jeu
@@ -59,6 +61,9 @@ static wchar_t ini[MAX_PATH];
 // Clavier du jeu : le pont de VISE oublie la demande à chaque tick, on la renouvelle tant que menu_at est récent.
 static void (*block)(uint32_t);
 static volatile LONG menu_at;
+// Atlas Menu, depuis son propre fil : appuis en attente par ligne, et dernière fois qu'il a lu nos lignes.
+static volatile LONG asked[ROWS], watched;
+static int guided; // placement lancé par Atlas Menu : aucun menu à rouvrir ensuite
 
 #define T(fr, en) (opt[LANGUAGE] ? L##en : L##fr)
 static void defaults(void) {
@@ -123,6 +128,7 @@ static void freeze_camera(void) { // le jeu ignore INPUT_LOOK_LR et INPUT_LOOK_U
         if (host->invoke_native(host->ctx, DISABLE_CONTROL, &c) != VISE_OK && !told) { told = 1; say("[VI_Speedometer] camera not frozen: VISE refused the control"); }
     }
 }
+static void VISE_CALL map_open(void *user, vise_str_view_t name, vise_str_view_t payload) { (void)user; (void)name; (void)payload; mapped = (LONG)GetTickCount(); } // répété par la carte tant qu'elle est ouverte
 static void VISE_CALL tick(void *user, double dt) {
     (void)user; (void)dt;
     uint64_t who[3] = {0}, car[2], there[2]; float v, r;
@@ -136,6 +142,9 @@ static void VISE_CALL tick(void *user, double dt) {
         pace = (LONG)lroundf(fminf(v, 1000) * 1000);
         rpm = number(ENGINE_RPM, car, &r) ? (LONG)fminf(r, 30000) : -1;
     }
+    uint64_t halt[2]; int now_paused = native(PAUSE_STATE, NULL, 0, halt) && (halt[0] & 0xff);
+    if (now_paused != paused) say(now_paused ? "[VI_Speedometer] game paused" : "[VI_Speedometer] game running");
+    paused = now_paused;
     ticked = (LONG)GetTickCount();
     driving = ok;
     if (recent(menu_at, 250)) {
@@ -282,15 +291,18 @@ static float ease(float from, float to, float ms, float close) {
 #define MENU_W 440
 #define MENU_ROW 36
 #define MENU_H (62 + ROWS * MENU_ROW + 44)
-static void value(int row, wchar_t *out) {
+static void value(int row, int en, wchar_t *out) {
     int v = opt[row];
-    if (row >= PLACE) wcscpy(out, T("Entrée", "Enter"));
-    else if (row == THEME) wcscpy(out, themes[v].name[opt[LANGUAGE]]);
-    else if (row == COLOUR) wcscpy(out, colours[v].name[opt[LANGUAGE]]);
-    else if (row == LANGUAGE) wcscpy(out, T("Français", "English"));
+    if (row >= PLACE) wcscpy(out, en ? L"Enter" : L"Entrée");
+    else if (row == THEME) wcscpy(out, themes[v].name[en]);
+    else if (row == COLOUR) wcscpy(out, colours[v].name[en]);
+    else if (row == LANGUAGE) wcscpy(out, v ? L"English" : L"Français");
     else if (row == UNIT) wcscpy(out, v ? L"MPH" : L"KM/H");
-    else if (rows[row].max == 1) wcscpy(out, v ? T("Oui", "Yes") : T("Non", "No"));
+    else if (rows[row].max == 1) wcscpy(out, v ? (en ? L"Yes" : L"Oui") : en ? L"No" : L"Non");
     else swprintf(out, 24, L"%d %%", v);
+}
+static const wchar_t *label_of(int row, int en) {
+    return row == PLACE ? (en ? L"Move the speedometer" : L"Déplacer le compteur") : row == RESET ? (en ? L"Default settings" : L"Réglages de départ") : rows[row].label[en];
 }
 static int paint_menu(GpBitmap *image, float u) { // u = 1 pour un écran de 1080 lignes
     pencil p; wchar_t t[24], v[32]; ARGB accent = colours[opt[COLOUR]].ink; int ok = take(&p, image);
@@ -304,9 +316,9 @@ static int paint_menu(GpBitmap *image, float u) { // u = 1 pour un écran de 108
                 GdipFillRectangle(p.g, dip(&p, 0x24FFFFFF), 8 * u, y, (MENU_W - 16) * u, (MENU_ROW - 2) * u);
                 GdipFillRectangle(p.g, dip(&p, accent), 8 * u, y, 4 * u, (MENU_ROW - 2) * u);
             }
-            value(i, t);
+            value(i, opt[LANGUAGE], t);
             swprintf(v, 32, i == selected && i < PLACE ? L"<  %ls  >" : L"%ls", t);
-            text(&p, c, i == PLACE ? T("Déplacer le compteur", "Move the speedometer") : i == RESET ? T("Réglages de départ", "Default settings") : rows[i].label[opt[LANGUAGE]], 16 * u, 22 * u, y + 6 * u, 250 * u, StringAlignmentNear);
+            text(&p, c, label_of(i, opt[LANGUAGE]), 16 * u, 22 * u, y + 6 * u, 250 * u, StringAlignmentNear);
             text(&p, i == selected ? accent : c, v, 16 * u, 250 * u, y + 6 * u, (MENU_W - 272) * u, StringAlignmentFar);
         }
         text(&p, SOFT, T("Haut/Bas : choisir   Gauche/Droite : régler   Fin : fermer", "Up/Down: select   Left/Right: change   End: close"), 13 * u, 18 * u, (MENU_H - 32) * u, (MENU_W - 36) * u, StringAlignmentNear);
@@ -393,12 +405,24 @@ static int rest(void) {
     return WaitForSingleObject(stopping, 0) == WAIT_OBJECT_0;
 }
 enum { NOT, MOVING, DONE, CANCEL };
+static void place(void) { placing = MOVING; dx = dy = moves = 0; home_x = opt[POS_X]; home_y = opt[POS_Y]; }
+static int atlas_here(void) { // Fin est à Atlas Menu tant qu'il vit
+    HMODULE m = GetModuleHandleW(L"Atlas_Menu.asi");
+    atlas_alive_fn alive = m ? (atlas_alive_fn)(void *)GetProcAddress(m, "atlas_menu_alive") : NULL;
+    return alive && alive();
+}
 
 // Lit le clavier avec GetAsyncKeyState : register_key de VISE se tait avec la génération d'images.
 static int keyboard(int front, DWORD now) { // 1 = redessiner, 2 = réglage changé
     static const int keys[] = {VK_END, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_BACK, VK_ESCAPE};
     static int held[8], drain; static DWORD next[8];
     int result = 0, any = 0;
+    for (int i = 0; i < ROWS; i++) { // demandes d'Atlas Menu
+        LONG n = InterlockedExchange(&asked[i], 0);
+        if (n && i == RESET) { defaults(); result |= 3; }
+        else if (n && i == PLACE && !placing) { place(); guided = menu_open = 1; result |= 1; for (int k = 0; k < 8; k++) held[k] = 2; }
+        else for (; n; n += n > 0 ? -1 : 1) if (change(i, n > 0 ? 1 : -1, 0)) result |= 3;
+    }
     for (int i = 0; i < 8; i++) {
         int down = front && (GetAsyncKeyState(keys[i]) & 0x8000), repeat = 0;
         any |= down;
@@ -410,7 +434,7 @@ static int keyboard(int front, DWORD now) { // 1 = redessiner, 2 = réglage chan
         next[i] = now + (repeat ? 25 : 400);
         held[i] = menu_open ? 1 : 2;
         if (!menu_open) {
-            if (i) continue;
+            if (i || atlas_here()) continue;
             menu_open = 1; result |= 1;
             for (int k = 0; k < 8; k++) held[k] = 2;
             break;
@@ -419,14 +443,14 @@ static int keyboard(int front, DWORD now) { // 1 = redessiner, 2 = réglage chan
             int step = repeat ? 16 : 1;
             if (i == 1 || i == 2) dy += i == 1 ? -step : step;
             else if (i == 3 || i == 4) dx += i == 3 ? -step : step;
-            else placing = i == 0 || i == 5 ? DONE : CANCEL;
+            else { placing = i == 0 || i == 5 ? DONE : CANCEL; drain = guided; }
             continue;
         }
         if (i == 0 || i > 5) { menu_open = 0; drain = 1; break; }
         result |= 1;
         if (i < 3) selected = (selected + (i == 1 ? ROWS - 1 : 1)) % ROWS;
         else if (i == 5 && selected == RESET) { defaults(); result |= 2; }
-        else if (i == 5 && selected == PLACE) { placing = MOVING; dx = dy = moves = 0; home_x = opt[POS_X]; home_y = opt[POS_Y]; }
+        else if (i == 5 && selected == PLACE) place();
         else if (selected < PLACE && (i < 5 || rows[selected].max < 10) && change(selected, i == 3 ? -1 : 1, repeat)) result |= 2;
     }
     if (!any) drain = 0;
@@ -453,10 +477,11 @@ static void show_loop(HWND dial_window, HWND menu_window) {
             if (placing == CANCEL) { opt[POS_X] = home_x; opt[POS_Y] = home_y; }
             if (!noted) { snprintf(note, sizeof note, "[VI_Speedometer] placement %s, %ld mouse moves", placing == DONE ? "confirmed" : "cancelled", moves); noted = 1; }
             placing = NOT; did |= 3;
+            if (guided) guided = menu_open = 0;
         }
         if (did & 2) { unsaved = 1; changed = now; }
         // Le jeu se ferme sans prévenir : ne pas attendre l'arrêt pour enregistrer.
-        if (unsaved && (!menu_open || now - changed > 1000)) {
+        if (unsaved && ((!menu_open && !recent(watched, 300)) || now - changed > 1000)) {
             unsaved = 0;
             if (!store() && !noted) { snprintf(note, sizeof note, "[VI_Speedometer] settings not saved, Windows error %lu", GetLastError()); noted = 1; }
         }
@@ -473,7 +498,7 @@ static void show_loop(HWND dial_window, HWND menu_window) {
             opt[POS_X] = (x * 10000 + room_x / 2) / room_x; opt[POS_Y] = (y * 10000 + room_y / 2) / room_y;
         }
         double clock = now_ms(); float gone = dial.visible ? (float)(clock - last) : 1e6f; last = clock; // à l'apparition, pas d'animation
-        if ((opt[SHOWN] || placing) && (live || menu_open) && tall >= 16) {
+        if ((opt[SHOWN] || placing) && ((live && !paused && !recent(mapped, 600)) || menu_open || recent(watched, 300)) && tall >= 16) {
             drawn_mm = ease(drawn_mm, live ? (float)pace : 35556, gone, 60);
             drawn_r = ease(drawn_r, !opt[ENGINE] ? -1 : live ? (float)rpm : 5400, gone, 20);
             LONG mm = lroundf(drawn_mm); int r = drawn_r < 0 ? -1 : (int)lroundf(drawn_r / 10) * 10, number = speed_shown(mm), step = mm / 150;
@@ -532,12 +557,32 @@ static DWORD WINAPI show(void *module) {
     return 0;
 }
 
+static int link_row(int i, int language, wchar_t label[48], wchar_t out[32]) {
+    label[0] = out[0] = 0; watched = (LONG)GetTickCount(); // l'aperçu suit
+    if (i < 0 || i >= ROWS) return 0;
+    wcscpy(label, label_of(i, !!language));
+    if (i < PLACE) value(i, !!language, out);
+    return i >= PLACE;
+}
+static int link_turn(int i, int way, int repeat) { // déposé pour le fil d'affichage, seul à écrire les réglages
+    if (i < 0 || i >= ROWS || (i >= PLACE && way)) return 0;
+    if (i < PLACE && ((!way && rows[i].max >= 10) || (repeat && rows[i].max < 10))) return 0; // comme dans notre menu
+    InterlockedExchangeAdd(&asked[i], way < 0 ? -1 : 1);
+    return i == PLACE;
+}
+static int link_busy(void) { return placing || recent(menu_at, 250); }
+__declspec(dllexport) const atlas_link *atlas_link_v1(void) {
+    static const atlas_link link = {sizeof link, {L"Compteur", L"Speedometer"}, ROWS, link_row, link_turn, link_busy};
+    return worker ? &link : NULL;
+}
+
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1 *h) {
     char m[120];
+    if (listening.id) h->unsubscribe_event(h->ctx, listening);
     if (ticking.id) h->unregister_tick(h->ctx, ticking);
     if (worker) { SetEvent(stopping); WaitForSingleObject(worker, INFINITE); CloseHandle(worker); }
     if (stopping) CloseHandle(stopping);
-    worker = stopping = NULL; ticking = (vise_handle_t){0};
+    worker = stopping = NULL; ticking = listening = (vise_handle_t){0};
     snprintf(m, sizeof m, "[VI_Speedometer] stopped: %u draws, average %.2f ms, worst %.2f ms", frames, frames ? total / frames : 0, slowest);
     if (h->log) say(m);
 }
@@ -546,7 +591,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *h, vise_plugin_info_v1 *info) {
     if (!h || !info) return VISE_ERR_INVALID_ARG;
     if (h->abi_major != 1 || h->abi_minor < 1 || h->size < offsetof(vise_host_api_v1, is_menu_open)) return VISE_ERR_ABI_MISMATCH;
     HMODULE self = NULL;
-    host = h; driving = noted = 0; lost = 0; menu_open = selected = placing = 0; menu_at = (LONG)(GetTickCount() - 1000); rpm = -1; frames = 0; total = slowest = 0;
+    host = h; driving = noted = paused = 0; mapped = (LONG)(GetTickCount() - 1000); lost = 0; menu_open = selected = placing = guided = 0; menu_at = watched = (LONG)(GetTickCount() - 1000); rpm = -1; frames = 0; total = slowest = 0;
     *info = (vise_plugin_info_v1){sizeof *info, 1, 1, {"VI Speedometer", 14}, {VERSION, sizeof VERSION - 1}, {"Litchy", 6}};
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void *)tick, &self);
     load(self);
@@ -555,6 +600,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *h, vise_plugin_info_v1 *info) {
         vise_plugin_shutdown(h);
         return VISE_ERR_INTERNAL;
     }
+    static const vise_str_view_t open = {"leonida_atlas.open", 18}; // messages : ABI 1.3, facultatifs
+    if (h->abi_minor >= 3 && h->size >= offsetof(vise_host_api_v1, register_script) && h->subscribe_event && h->unsubscribe_event &&
+        h->subscribe_event(h->ctx, open, map_open, NULL, &listening) != VISE_OK) listening = (vise_handle_t){0};
     say("[VI_Speedometer] " VERSION " loaded, End = menu");
     return VISE_OK;
 }

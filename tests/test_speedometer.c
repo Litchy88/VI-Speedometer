@@ -22,10 +22,15 @@ static SHORT fake_key(int k) { return keys_down[k & 255]; }
 #define GetCursorPos fake_cursor
 #define GetUserDefaultUILanguage fake_language
 #define UpdateLayeredWindow fake_update
+static volatile LONG atlas_present; static int fake_alive(void) { return atlas_present == 1; } // 2 : chargé, mais en panne
+static HMODULE WINAPI fake_module(LPCWSTR n) { return n && !wcscmp(n, L"Atlas_Menu.asi") ? (HMODULE)(intptr_t)(atlas_present ? 1 : 0) : GetModuleHandleW(n); }
+static FARPROC WINAPI fake_proc(HMODULE m, LPCSTR n) { return m != (HMODULE)(intptr_t)1 ? GetProcAddress(m, n) : strcmp(n, "atlas_menu_alive") ? NULL : (FARPROC)(void *)fake_alive; }
+#define GetModuleHandleW fake_module
+#define GetProcAddress fake_proc
 #include "../src/speedometer.c"
 #define CHECK(c) do { if (!(c)) { printf("ECHEC ligne %d: %s\n", __LINE__, #c); return 1; } } while (0)
 
-static volatile LONG frozen; static float speed = 27.7778f, engine = 5400; static int seated, no_speed, no_rpm; static vise_tick_fn ticker; static char said[4096];
+static int game_paused, subscribed; static volatile LONG frozen; static float speed = 27.7778f, engine = 5400; static int seated, no_speed, no_rpm; static vise_tick_fn ticker; static char said[4096];
 static void VISE_CALL f_log(void *c, vise_log_level_t l, vise_str_view_t m) { (void)c; (void)l; strncat(said, m.data, m.len); strcat(said, "\n"); }
 static vise_status_t VISE_CALL f_tick(void *c, vise_tick_fn f, void *u, vise_handle_t *h) { (void)c; (void)u; ticker = f; h->id = 1; return VISE_OK; }
 static vise_status_t VISE_CALL f_untick(void *c, vise_handle_t h) { (void)c; (void)h; ticker = NULL; return VISE_OK; }
@@ -36,6 +41,7 @@ static vise_status_t VISE_CALL f_native(void *c, uint64_t hash, vise_native_ctx_
         if (n->arg_count != 3 || n->args[0] != 7 || n->args[1] != 8) return VISE_ERR_INVALID_ARG;
         n->returns[0] = 0; n->returns[1] = seated ? 9 : 0; n->return_count = 2;
     }
+    else if (hash == PAUSE_STATE) { if (game_paused < 0) return VISE_ERR_NOT_FOUND; n->returns[0] = 0xAB00 | game_paused; } // seul l'octet bas compte
     else if (hash == DISABLE_CONTROL) { // groupe 0, nom de la commande, oui
         if (n->arg_count != 3 || n->args[0] || n->args[2] != 1) return VISE_ERR_INVALID_ARG;
         frozen |= n->args[1] == 0xA987235F ? 1 : n->args[1] == 0xD2047988 ? 2 : 4; n->return_count = 0;
@@ -47,6 +53,8 @@ static vise_status_t VISE_CALL f_native(void *c, uint64_t hash, vise_native_ctx_
     else return VISE_ERR_NOT_FOUND;
     return VISE_OK;
 }
+static vise_status_t VISE_CALL f_sub(void *c, vise_str_view_t n, vise_event_fn f, void *u, vise_handle_t *h) { (void)c; (void)u; (void)f; subscribed += n.len == 18 && !memcmp(n.data, "leonida_atlas.open", 18); h->id = 5; return VISE_OK; }
+static vise_status_t VISE_CALL f_unsub(void *c, vise_handle_t h) { (void)c; subscribed -= h.id == 5; return VISE_OK; }
 static HWND own(const wchar_t *title) { // les deux moitiés tournent en même temps : seulement nos fenêtres
     // Windows peut rater une fenêtre pendant qu'elle repasse au premier plan : réessayer avant de la dire absente.
     for (int i = 0; i < 10; i++, Sleep(3)) {
@@ -114,15 +122,48 @@ static int save_menu(const wchar_t *file, int wide, int high, int (*draw)(GpBitm
     GdipDisposeImage((GpImage *)b); GdiplusShutdown(t);
     return ok;
 }
-// Sans argument : tout. « affichage » ou « menu » : une moitié, à lancer depuis deux copies pour avoir deux fichiers de réglages.
+static int test_lien(vise_host_api_v1 *h, vise_plugin_info_v1 *info) { // ce qu'Atlas Menu voit et demande
+    wchar_t label[48], v[32]; const atlas_link *k = atlas_link_v1();
+    CHECK(k && k->size == sizeof *k && k->rows == ROWS && !wcscmp(k->name[0], L"Compteur") && !wcscmp(k->name[1], L"Speedometer"));
+    // Fin : à Atlas Menu s'il vit, sinon à nous.
+    atlas_present = 1; press(VK_END); CHECK(!menu_open); atlas_present = 2; press(VK_END); CHECK(menu_open); press(VK_END);
+    atlas_present = 0; press(VK_END); CHECK(menu_open); press(VK_END); CHECK(!menu_open); atlas_present = 1;
+    CHECK(!k->row(SIZE_, 0, label, v) && !wcscmp(label, L"Taille") && !wcscmp(v, L"100 %"));
+    CHECK(!k->row(SIZE_, 1, label, v) && !wcscmp(label, L"Size")); k->row(ENGINE, 1, label, v); CHECK(!wcscmp(v, L"Yes")); // langue d'Atlas Menu, pas la nôtre
+    k->row(LANGUAGE, 1, label, v); CHECK(!wcscmp(label, L"Language") && !wcscmp(v, L"Français"));
+    CHECK(k->row(PLACE, 0, label, v) == 1 && !wcscmp(label, L"Déplacer le compteur") && !v[0] && k->row(RESET, 1, label, v) == 1 && !wcscmp(label, L"Default settings"));
+    #define TURN(row, way, again) (k->turn(row, way, again), Sleep(80))
+    TURN(SIZE_, 1, 0); CHECK(opt[SIZE_] == 105); opt[SIZE_] = 200; TURN(SIZE_, 1, 0); CHECK(opt[SIZE_] == 200); opt[SIZE_] = 100;
+    TURN(THEME, -1, 0); CHECK(opt[THEME] == THEMES - 1); TURN(THEME, 1, 1); CHECK(opt[THEME] == THEMES - 1); TURN(THEME, 0, 0); CHECK(opt[THEME] == 0); // Entrée avance
+    TURN(SIZE_, 0, 0); CHECK(opt[SIZE_] == 100); TURN(-1, 1, 0); TURN(ROWS, 1, 0); // hors du menu : rien
+    for (int i = 0; i < 5; i++) k->turn(SIZE_, 1, 1);
+    Sleep(80); CHECK(opt[SIZE_] == 125); // aucun appui perdu
+    TURN(RESET, 1, 0); CHECK(opt[SIZE_] == 125); TURN(RESET, 0, 0); CHECK(opt[SIZE_] == 100);
+    // À pied, l'aperçu suit la page d'Atlas Menu.
+    seated = 0; CHECK(shown(0)); for (int i = 0; i < 12; i++) { k->row(0, 0, label, v); Sleep(30); if (ticker) ticker(NULL, .016); }
+    CHECK(IsWindowVisible(overlay()) && !IsWindowVisible(panel())); Sleep(450); CHECK(!IsWindowVisible(overlay())); seated = 1; CHECK(shown(1));
+    // Placement : Entrée est encore enfoncée quand Atlas Menu se ferme.
+    CHECK(!k->busy() && !k->turn(PLACE, 1, 0) && !placing); keys_down[VK_RETURN] = (SHORT)0x8000; CHECK(k->turn(PLACE, 0, 0) == 1); Sleep(500);
+    CHECK(placing && hooked && k->busy() && IsWindowVisible(panel())); keys_down[VK_RETURN] = 0; Sleep(60); int from = opt[POS_X];
+    push_x = -300; Sleep(100); CHECK(opt[POS_X] < from); keys_down[VK_END] = (SHORT)0x8000; Sleep(500); // Fin valide, sans rouvrir de menu
+    CHECK(!placing && !hooked && !menu_open && k->busy() && !IsWindowVisible(panel())); keys_down[VK_END] = 0; Sleep(400); CHECK(!k->busy());
+    int kept = opt[POS_X]; CHECK(kept < from); k->turn(PLACE, 0, 0); Sleep(80); push_x = 90; Sleep(80); press(VK_ESCAPE); CHECK(!placing && !menu_open && opt[POS_X] == kept);
+    k->turn(PLACE, 0, 0); Sleep(80); front = GetDesktopWindow(); Sleep(100); CHECK(!placing && !hooked && !menu_open); 
+    TURN(COLOUR, 1, 0); int colour = opt[COLOUR]; vise_plugin_shutdown(h); CHECK(!atlas_link_v1()); // inactif : plus de page
+    h->size = sizeof *h; h->abi_minor = 10; h->subscribe_event = f_sub; h->unsubscribe_event = f_unsub;
+    CHECK(vise_plugin_init(h, info) == VISE_OK && subscribed == 1); vise_plugin_shutdown(h); CHECK(!subscribed);
+    memset(opt, 0, sizeof opt); CHECK(vise_plugin_init(h, info) == VISE_OK && opt[COLOUR] == colour && opt[POS_X] == kept && atlas_link_v1()); atlas_present = 0;
+    return 0;
+}
+// Sans argument : tout. « affichage », « menu » ou « lien » : une partie, à lancer depuis des copies pour avoir des fichiers de réglages séparés.
 int main(int count, char **args) {
-    int half = count < 2 ? 0 : strcmp(args[1], "menu") ? 1 : 2; wchar_t settings[MAX_PATH];
+    int half = count < 2 ? 0 : !strcmp(args[1], "menu") ? 2 : strcmp(args[1], "lien") ? 1 : 3; wchar_t settings[MAX_PATH];
     GetModuleFileNameW(NULL, settings, MAX_PATH); wcscpy(settings + wcslen(settings) - 4, L".ini");
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     vise_host_api_v1 h = {.size = sizeof h, .abi_major = 1, .abi_minor = 10, .log = f_log, .register_tick = f_tick, .unregister_tick = f_untick, .invoke_native = f_native};
     vise_plugin_info_v1 info = {0}; // comme le vrai VISE : fiche vide, au plugin de la remplir
     DeleteFileW(settings); defaults();
-    if (half != 2) {
+    if (half < 2) {
     CHECK(save(L"build/compteur-360.png", 360, 100, 5400));
     CHECK(save(L"build/compteur-170-sans-regime.png", 170, 288, -1));
     CHECK(save(L"build/compteur-520-zone-rouge.png", 520, 212, 8200));
@@ -154,9 +195,12 @@ int main(int count, char **args) {
     press(VK_END); CHECK(shown(0) && !IsWindowVisible(panel()));
     Sleep(300); blocked = 0; ticker(NULL, 0.016); CHECK(!blocked); // clavier rendu au jeu
     seated = 1; CHECK(shown(1)); CHECK(driving && speed_shown(pace) == 100 && rpm == 5400);
+    game_paused = 1; CHECK(shown(0)); press(VK_END); CHECK(shown(1)); press(VK_END); CHECK(shown(0)); // menu pause du jeu : caché, sauf pour le régler
+    game_paused = -1; CHECK(shown(1)); game_paused = 0; CHECK(shown(1)); // jeu qui ne répond pas : affiché comme avant
+    map_open(NULL, (vise_str_view_t){0}, (vise_str_view_t){0}); CHECK(shown(0)); CHECK(shown(1)); // carte ouverte : caché, puis revient quand elle se tait
 
     RECT a, b; GetWindowRect(overlay(), &a);
-    if (half != 2) {
+    if (half < 2) {
     CHECK(a.left > -9000 && a.right <= -9000 + 1920 && a.top > -9000 && a.bottom <= -9000 + 1080 && a.right - a.left == a.bottom - a.top);
     LONG_PTR ex = GetWindowLongPtrW(overlay(), GWL_EXSTYLE); // ne prend ni la souris ni le clavier
     CHECK((ex & (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)) == (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE));
@@ -178,7 +222,7 @@ int main(int count, char **args) {
     vise_tick_fn t = ticker; ticker = NULL; Sleep(1200); CHECK(!IsWindowVisible(overlay())); ticker = t; CHECK(shown(1)); // jeu figé
 
     }
-    if (half != 1) {
+    if (!half || half == 2) {
     // Menu : chaque réglage, ses limites, puis la sauvegarde.
     SetWindowPos(game, NULL, -9000, -9000, 1920, 1080, SWP_NOZORDER | SWP_NOACTIVATE); CHECK(shown(1));
     press(VK_END); CHECK(menu_open && selected == 0);
@@ -228,12 +272,13 @@ int main(int count, char **args) {
     CHECK(vise_plugin_init(&h, &info) == VISE_OK); CHECK(shown(1));
     CHECK(opt[SIZE_] == 100 && opt[POS_X] == 10000 && opt[POS_Y] == 4000 && opt[COLOUR] == 0 && opt[THEME] == 0 && opt[SHOWN] == 1);
     }
+    if (!half || half == 3) { DeleteFileW(settings); defaults(); if (test_lien(&h, &info)) return 1; front = game; }
     vise_plugin_shutdown(&h); CHECK(!overlay() && !ticker); DeleteFileW(settings);
     CHECK(vise_plugin_init(&h, &info) == VISE_OK); CHECK(shown(1)); vise_plugin_shutdown(&h); CHECK(!overlay()); // rechargement
     DestroyWindow(game); DestroyWindow(owner);
 
     HMODULE m = LoadLibraryW(L"build/VI_Speedometer.asi"); // le vrai fichier livré
-    CHECK(m && GetProcAddress(m, "vise_plugin_init") && GetProcAddress(m, "vise_plugin_shutdown"));
+    CHECK(m && GetProcAddress(m, "vise_plugin_init") && GetProcAddress(m, "vise_plugin_shutdown") && GetProcAddress(m, "atlas_link_v1"));
     printf("%sOK\n", said);
     return 0;
 }

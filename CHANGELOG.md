@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.1 (2026-12-23)
+
+- The speedometer hides while the game is paused.
+- It can hide while the Leonida Atlas map is open. This needs a Leonida Atlas version newer than 1.1.2.
+
+## 1.1.0 (not released separately)
+
+- Every setting can be changed from Atlas Menu, an optional shared menu.
+
 ## 1.0.0 (2026-12-22)
 
 First public release.
