@@ -1,6 +1,6 @@
 # 🏁 VI Speedometer — v1.0.0
 
-[![Discord](https://img.shields.io/badge/Discord-Join%20our%20community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/nSXJh7j5D)
+[![Discord](https://img.shields.io/badge/Discord-Join%20our%20community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/y5n4WAd8M)
 
 **A customizable speedometer for GTA VI, with five themes and its own in-game menu. Powered by VODKA and VISE.**
 
@@ -118,7 +118,7 @@ The automated tests run the mod against a simulated game, at resolutions from 72
 
 ## 💬 Join our Discord Community
 
-Questions, ideas or bugs? Join us on [Discord](https://discord.gg/nSXJh7j5D)!
+Questions, ideas or bugs? Join us on [Discord](https://discord.gg/y5n4WAd8M)!
 
 ## 🐛 Bug Reports
 
