@@ -27,6 +27,8 @@ static HMODULE WINAPI fake_module(LPCWSTR n) { return n && !wcscmp(n, L"Atlas_Me
 static FARPROC WINAPI fake_proc(HMODULE m, LPCSTR n) { return m != (HMODULE)(intptr_t)1 ? GetProcAddress(m, n) : strcmp(n, "atlas_menu_alive") ? NULL : (FARPROC)(void *)fake_alive; }
 #define GetModuleHandleW fake_module
 #define GetProcAddress fake_proc
+static volatile LONG fake_pad, pad_reads;
+#define PAD_STATE(now) (InterlockedIncrement(&pad_reads), (unsigned)fake_pad)
 #include "../src/speedometer.c"
 #define CHECK(c) do { if (!(c)) { printf("ECHEC ligne %d: %s\n", __LINE__, #c); return 1; } } while (0)
 
@@ -148,7 +150,14 @@ static int test_lien(vise_host_api_v1 *h, vise_plugin_info_v1 *info) { // ce qu'
     push_x = -300; Sleep(100); CHECK(opt[POS_X] < from); keys_down[VK_END] = (SHORT)0x8000; Sleep(500); // Fin valide, sans rouvrir de menu
     CHECK(!placing && !hooked && !menu_open && k->busy() && !IsWindowVisible(panel())); keys_down[VK_END] = 0; Sleep(400); CHECK(!k->busy());
     int kept = opt[POS_X]; CHECK(kept < from); k->turn(PLACE, 0, 0); Sleep(80); push_x = 90; Sleep(80); press(VK_ESCAPE); CHECK(!placing && !menu_open && opt[POS_X] == kept);
-    k->turn(PLACE, 0, 0); Sleep(80); front = GetDesktopWindow(); Sleep(100); CHECK(!placing && !hooked && !menu_open); 
+    k->turn(PLACE, 0, 0); Sleep(80); HWND seen = front; front = GetDesktopWindow(); Sleep(100); CHECK(!placing && !hooked && !menu_open);
+    // À la manette : Croix est encore enfoncée quand le placement commence.
+    front = seen; Sleep(400); pad_reads = 0; Sleep(100); CHECK(!pad_reads); // jamais lue hors du placement
+    fake_pad = PAD_OK; k->turn(PLACE, 0, 0); Sleep(600); CHECK(placing); fake_pad = 0; Sleep(60); from = opt[POS_X];
+    fake_pad = PAD_LEFT; Sleep(700); fake_pad = 0; Sleep(60); CHECK(placing && opt[POS_X] < from); // la croix déplace
+    fake_pad = PAD_OK; Sleep(500); CHECK(!placing && !hooked && !menu_open && k->busy()); // validé ; occupé jusqu'au relâchement
+    fake_pad = 0; Sleep(400); CHECK(!k->busy()); kept = opt[POS_X]; pad_reads = 0; Sleep(100); CHECK(!pad_reads);
+    k->turn(PLACE, 0, 0); Sleep(400); fake_pad = PAD_RIGHT; Sleep(200); fake_pad = PAD_BACK; Sleep(100); fake_pad = 0; Sleep(100); CHECK(!placing && opt[POS_X] == kept); // Rond annule
     TURN(COLOUR, 1, 0); int colour = opt[COLOUR]; vise_plugin_shutdown(h); CHECK(!atlas_link_v1()); // inactif : plus de page
     h->size = sizeof *h; h->abi_minor = 10; h->subscribe_event = f_sub; h->unsubscribe_event = f_unsub;
     CHECK(vise_plugin_init(h, info) == VISE_OK && subscribed == 1); vise_plugin_shutdown(h); CHECK(!subscribed);

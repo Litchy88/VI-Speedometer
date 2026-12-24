@@ -8,8 +8,12 @@
 #include <gdiplus.h>
 #include "vise.h"
 #include "atlas_link.h"
+#include "pad.h"
+#ifndef PAD_STATE
+#define PAD_STATE(now) pad_state(now)
+#endif
 
-#define VERSION "1.1.1"
+#define VERSION "1.1.2"
 // Fonctions du jeu, relevées dans VISE 0.8.0 à 0.9.7 (jeu 1.0.2.1). Une entité occupe deux cases.
 #define PLAYER_PED_ID 0x6471F11FF69D8A77ULL
 #define VEHICLE_USED  0xE5D157829F6B52FEULL
@@ -334,7 +338,7 @@ static int paint_hint(GpBitmap *image, float u) {
     if (ok) {
         GdipFillRectangle(p.g, dip(&p, 0xEB0E1522), 0, 0, HINT_W * u, HINT_H * u);
         GdipFillRectangle(p.g, dip(&p, colours[opt[COLOUR]].ink), 0, 0, HINT_W * u, 3 * u);
-        text(&p, INK, T("Souris ou flèches : déplacer     Entrée : valider     Échap : annuler", "Mouse or arrows: move     Enter: confirm     Esc: cancel"), 15 * u, 0, 12 * u, HINT_W * u, StringAlignmentCenter);
+        text(&p, INK, pad.file ? T("Souris ou croix : déplacer     Croix : valider     Rond : annuler", "Mouse or D-pad: move     Cross: confirm     Circle: cancel") : T("Souris ou flèches : déplacer     Entrée : valider     Échap : annuler", "Mouse or arrows: move     Enter: confirm     Esc: cancel"), 15 * u, 0, 12 * u, HINT_W * u, StringAlignmentCenter);
     }
     lift(&p);
     return ok;
@@ -412,6 +416,15 @@ static int atlas_here(void) { // Fin est à Atlas Menu tant qu'il vit
     return alive && alive();
 }
 
+// Manette, pendant le placement seulement : la croix déplace, Croix ou A valide, Rond ou B annule. Rangée comme keys[].
+static unsigned pad_keys(int wanted, DWORD now) {
+    static DWORD began; static int free;
+    if (!wanted) { if (began) { pad_close(); began = 0; } return 0; }
+    if (!began) { began = now ? now : 1; free = 0; }
+    unsigned b = PAD_STATE(now);
+    if (!b && now - began > 300) free = 1; // le bouton qui a lancé le placement ne doit pas le valider
+    return !free ? 0 : (b & PAD_UP ? 2 : 0) | (b & PAD_DOWN ? 4 : 0) | (b & PAD_LEFT ? 8 : 0) | (b & PAD_RIGHT ? 16 : 0) | (b & PAD_OK ? 32 : 0) | (b & PAD_BACK ? 128 : 0);
+}
 // Lit le clavier avec GetAsyncKeyState : register_key de VISE se tait avec la génération d'images.
 static int keyboard(int front, DWORD now) { // 1 = redessiner, 2 = réglage changé
     static const int keys[] = {VK_END, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, VK_BACK, VK_ESCAPE};
@@ -423,8 +436,9 @@ static int keyboard(int front, DWORD now) { // 1 = redessiner, 2 = réglage chan
         else if (n && i == PLACE && !placing) { place(); guided = menu_open = 1; result |= 1; for (int k = 0; k < 8; k++) held[k] = 2; }
         else for (; n; n += n > 0 ? -1 : 1) if (change(i, n > 0 ? 1 : -1, 0)) result |= 3;
     }
+    unsigned buttons = pad_keys(placing || drain, now);
     for (int i = 0; i < 8; i++) {
-        int down = front && (GetAsyncKeyState(keys[i]) & 0x8000), repeat = 0;
+        int down = front && ((GetAsyncKeyState(keys[i]) & 0x8000) || buttons >> i & 1), repeat = 0;
         any |= down;
         if (!down) { held[i] = 0; continue; }
         if (held[i]) { // seules les flèches se répètent, si elles ont été enfoncées menu ouvert
@@ -535,7 +549,7 @@ static void show_loop(HWND dial_window, HWND menu_window) {
     }
     if (hook) UnhookWindowsHookEx(hook);
     if (unsaved) store();
-    drop(&dial); drop(&menu);
+    pad_close(); drop(&dial); drop(&menu);
 }
 static HWND sheet(HINSTANCE module, const wchar_t *title) { // transparente aux clics, ne prend jamais le clavier
     return CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST,

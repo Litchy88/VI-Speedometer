@@ -1,4 +1,4 @@
-# 🏁 VI Speedometer — v1.1.1
+# 🏁 VI Speedometer — v1.1.2
 
 [![Discord](https://img.shields.io/badge/Discord-Join%20our%20community-5865F2?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/y5n4WAd8M)
 
@@ -35,7 +35,7 @@ Press **End** while playing, pick a theme, choose your colour, and drop the spee
 
 ### 🖱️ Place It Anywhere
 
-- Move it with the mouse, or with the arrow keys for fine adjustments.
+- Move it with the mouse, the arrow keys or a controller's D-pad.
 - Size from 50 % to 200 %.
 - It adapts to your resolution and always stays inside the game window.
 
@@ -62,7 +62,7 @@ Press **End** while playing, pick a theme, choose your colour, and drop the spee
 | Version | Status |
 |---|---|
 | VISE 0.9.7 with VODKA 0.9.2 | ✅ Tested in game |
-| VISE 0.9.1 | 🟡 Version 1.0.0 was tested in game. Version 1.1.1 was only loaded outside the game |
+| VISE 0.9.1 | 🟡 Version 1.0.0 was tested in game. Later versions were only loaded outside the game |
 | VISE 0.8.0, 0.9.0, 0.9.5 | 🟡 Not tested in game |
 | Newer VISE versions | 🟡 Should work as long as the plugin interface stays at version 1 |
 | Other VODKA versions | 🟡 Should work: the mod calls no VODKA function directly |
@@ -71,7 +71,7 @@ The mod does not hook DirectX. It was tested in game with XeSS frame generation 
 
 ## 📥 Installation
 
-1. Download `VI-Speedometer-1.1.1.zip` from the [Releases](https://github.com/Litchy88/VI-Speedometer/releases) section.
+1. Download `VI-Speedometer-1.1.2.zip` from the [Releases](https://github.com/Litchy88/VI-Speedometer/releases) section.
 2. Close the game and VODKA completely.
 3. Extract the archive and copy the `plugins` folder into your main VODKA directory, next to `vodka.exe`.
 4. Launch the game and press **End**.
@@ -91,8 +91,8 @@ Your file should be at `plugins/VI_Speedometer.asi`.
 ### Moving the Speedometer
 
 1. Select **Move the speedometer** and press **Enter**.
-2. Move the mouse, or use the arrow keys.
-3. Press **Enter** to confirm, or **Esc** to cancel.
+2. Move the mouse, or use the arrow keys or the D-pad.
+3. Press **Enter** (**Cross** / **A**) to confirm, or **Esc** (**Circle** / **B**) to cancel.
 
 The game's keyboard controls are blocked while the menu is open, so stop your vehicle first. The camera may still turn while you move the speedometer with the mouse. With Atlas Menu, the game is paused during the placement.
 
@@ -104,6 +104,7 @@ Settings are stored in `plugins/VI_Speedometer.ini`. Everything can be changed f
 
 Played on the developer's PC at 2560×1440. Version 1.0.0 and earlier were played with VODKA 0.9.0, VISE 0.9.1 and XeSS ×2:
 
+- **Version 1.1.2:** several sessions with VODKA 0.9.2 and VISE 0.9.7, on foot and in vehicles, with no error in the log. Placement with a controller was only tested outside the game.
 - **Version 1.1.1:** a short session with VODKA 0.9.2 and VISE 0.9.7: driving, the pause menu, the map, and one placement from Atlas Menu, with no error in the log.
 - **Version 1.0.0:** a session of about 9 minutes with the Horizon theme and two placements, with no speedometer error in the log. Drawing took 0.79 ms on average over 1,000 draws (20.84 ms at worst), on its own thread.
 - **Version 0.8.0:** themes, menu and mouse placement.
@@ -117,7 +118,8 @@ The automated tests run the mod against a simulated game, at resolutions from 72
 - For the same reason, some recording tools may not capture it in "game capture" mode. Try display capture instead.
 - It may stay visible over cutscenes when you are in a vehicle.
 - Leonida Atlas 1.1.2 and older do not tell the speedometer that the map is open, so it stays visible over the map.
-- The menu needs a keyboard. Controllers are not supported in the menu.
+- Its own menu needs a keyboard: a controller only works while you move the speedometer. To change the settings with a controller, use Atlas Menu.
+- DualShock 4, Xbox controllers and Bluetooth were not tested on real hardware.
 - With VISE 0.8.0, the game may still react to the keys used in the menu.
 - Engine RPM relies on a game function identified for build 1.0.2.1. A game update may require a new version of the mod.
 

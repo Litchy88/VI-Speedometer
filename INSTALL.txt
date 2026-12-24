@@ -1,4 +1,4 @@
-VI SPEEDOMETER 1.1.1 - Windows x64 - Single player
+VI SPEEDOMETER 1.1.2 - Windows x64 - Single player
 Made for GTA VI build 1.0.2.1 and VISE 0.8.0 or newer.
 The game, VODKA and VISE are not bundled.
 

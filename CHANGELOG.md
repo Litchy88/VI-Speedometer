@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2 (2026-12-24)
+
+- The speedometer can be moved with a controller: D-pad to move, Cross or A to confirm, Circle or B to cancel.
+
 ## 1.1.1 (2026-12-23)
 
 - The speedometer hides while the game is paused.
